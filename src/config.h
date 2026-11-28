@@ -4,6 +4,14 @@
 
 // DEFAULTS
 #define DEFAULT_SAMPLE_INTERVAL_SEC 2
+
+// Per-sensor sampling intervals (seconds)
+#define MEM_SAMPLE_INTERVAL_SEC  1
+#define CPU_SAMPLE_INTERVAL_SEC  5
+#define PROC_SAMPLE_INTERVAL_SEC 10
+
+// How often the screen is redrawn (seconds)
+#define UI_REFRESH_INTERVAL_SEC  1
 #define ALERT_THRESHOLD 1.50
 
 // INPUT

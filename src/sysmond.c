@@ -36,14 +36,14 @@ enum {
 
 static pthread_t threads[THREAD_COUNT];
 
-int main_loop(int sample_interval_sec)
+int main_loop(int refresh_interval_sec)
 {
     while (1)
     {
         SystemState snapshot = system_state_snapshot();
-        ui_draw(&snapshot, sample_interval_sec);
+        ui_draw(&snapshot, refresh_interval_sec);
 
-        int key = ui_wait_key(sample_interval_sec * 1000);
+        int key = ui_wait_key(refresh_interval_sec * 1000);
         if (key == 'q' || key == 'Q' || key == 3 /* Ctrl+C */)
         {
             return 0;
@@ -64,22 +64,22 @@ void wait_all_threads() {
 }
 
 /* Returns 0 on success, -1 if any thread failed to start. */
-int start_worker_threads(int sample_interval_sec){
+int start_worker_threads(int mem_interval_sec, int cpu_interval_sec, int proc_interval_sec){
     int ret;
 
-    ret = pthread_create(&threads[MEM_THREAD_ID], NULL, mem_worker_thread, (void *)(intptr_t)sample_interval_sec);
+    ret = pthread_create(&threads[MEM_THREAD_ID], NULL, mem_worker_thread, (void *)(intptr_t)mem_interval_sec);
     if (ret != 0) {
         fprintf(stderr, "Failed to create mem thread: %s\n", strerror(ret));
         return -1;
     }
 
-    ret = pthread_create(&threads[CPU_THREAD_ID], NULL, cpu_worker_thread, (void *)(intptr_t)sample_interval_sec);
+    ret = pthread_create(&threads[CPU_THREAD_ID], NULL, cpu_worker_thread, (void *)(intptr_t)cpu_interval_sec);
     if (ret != 0) {
         fprintf(stderr, "Failed to create cpu thread: %s\n", strerror(ret));
         return -1;
     }
 
-    ret = pthread_create(&threads[PROC_THREAD_ID], NULL, proc_worker_thread, (void *)(intptr_t)sample_interval_sec);
+    ret = pthread_create(&threads[PROC_THREAD_ID], NULL, proc_worker_thread, (void *)(intptr_t)proc_interval_sec);
     if (ret != 0) {
         fprintf(stderr, "Failed to create proc thread: %s\n", strerror(ret));
         return -1;
@@ -109,12 +109,14 @@ void shutdown() {
 
 int main(int argc, char *argv[])
 {
-    int sample_interval_sec = DEFAULT_SAMPLE_INTERVAL_SEC;
+    int mem_interval_sec  = MEM_SAMPLE_INTERVAL_SEC;
+    int cpu_interval_sec  = CPU_SAMPLE_INTERVAL_SEC;
+    int proc_interval_sec = PROC_SAMPLE_INTERVAL_SEC;
 
-    if (argc > 1)
-    {
-        sample_interval_sec = atoi(argv[1]);
-    }
+    /* Usage: sysmond [mem_sec [cpu_sec [proc_sec]]] */
+    if (argc > 1) mem_interval_sec  = atoi(argv[1]);
+    if (argc > 2) cpu_interval_sec  = atoi(argv[2]);
+    if (argc > 3) proc_interval_sec = atoi(argv[3]);
 
     ensure_output_dir_exists();
 
@@ -122,7 +124,7 @@ int main(int argc, char *argv[])
 
     puts("Starting sysmond...");
 
-    if (start_worker_threads(sample_interval_sec) != 0)
+    if (start_worker_threads(mem_interval_sec, cpu_interval_sec, proc_interval_sec) != 0)
     {
         return 1;
     }
@@ -132,7 +134,7 @@ int main(int argc, char *argv[])
 
     ui_init();
 
-    main_loop(sample_interval_sec);
+    main_loop(UI_REFRESH_INTERVAL_SEC);
 
     // program exitted
     shutdown();
