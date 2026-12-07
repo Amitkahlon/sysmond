@@ -1,0 +1,4 @@
+-xc
+-Iinc
+-Wall
+-Wextra

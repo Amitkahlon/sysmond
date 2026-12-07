@@ -1,5 +1,5 @@
-#include "config.h"
-#include "sysmon_ipc.h"
+#include "../inc/config.h"
+#include "../inc/sysmon_ipc.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
