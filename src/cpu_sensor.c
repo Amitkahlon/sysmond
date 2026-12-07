@@ -69,7 +69,7 @@ int write_to_output(const CpuData *cpu_data)
     return 0;
 }
 
-int main(int argc, char *argv[])
+int main(void)
 {
     CpuData cpu_data;
     int wait_time = DEFAULT_INTERVAL_TIME;

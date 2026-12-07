@@ -86,7 +86,7 @@ int write_to_output(const ProcData proc_data) {
 
 }
 
-int main(int argc, char *argv[])
+int main(void)
 {
     int waitTime = DEFAULT_INTERVAL_TIME;
     ProcData proc_data;

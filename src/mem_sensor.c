@@ -70,7 +70,7 @@ int write_to_output(const MemData *mem_data, int fd)
 {
     size_t expected = sizeof(*mem_data);
     ssize_t bytes_written = write(fd, mem_data, expected);
-    if (bytes_written != expected)
+    if (bytes_written != (ssize_t)expected)
     {
         perror("write failed");
         return 1;

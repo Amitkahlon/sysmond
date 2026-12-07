@@ -29,6 +29,8 @@ static int proc_fifo_fd = -1;
 
 static void shutdown_handler(int sig)
 {
+    (void)sig;
+
     int pids[] = {pid_mem_sensor, pid_cpu_sensor, pid_proc_sensor};
 
     for (int i = 0; i < 3; i++)
@@ -174,11 +176,11 @@ int main_loop(int wait_time)
         printf("============END============\n");
         fflush(stdout);
 
-        sleep(1);
+        sleep(wait_time);
     }
 }
 
-int main(int argc, char *argv[])
+int main(void)
 {
     int wait_time = DEFAULT_INTERVAL_TIME;
     mkdir(OUTPUT_FOLDER, 0755);

@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -Wall -g
+CFLAGS = -Wall -g -Iinc -Wextra -Werror
 HEADERS = src/config.h src/inc/sysmon_ipc.h
 
 all: bin/sysmond bin/mem_sensor bin/cpu_sensor bin/proc_sensor
