@@ -1,146 +1,96 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <unistd.h>
-#include <termios.h>
-#include <poll.h>
 #include <time.h>
+#include <sys/select.h>
 #include "config.h"
 #include "ui.h"
 
-/* ANSI escape codes */
-#define RESET   "\033[0m"
-#define BOLD    "\033[1m"
-#define DIM     "\033[2m"
-#define RED     "\033[31m"
-#define GREEN   "\033[32m"
-#define CYAN    "\033[36m"
+#define CLEAR "\033[2J\033[H"
+#define RED   "\033[31m"
+#define GREEN "\033[32m"
+#define RESET "\033[0m"
 
-#define CLEAR_SCREEN  "\033[H\033[2J"   /* cursor to top-left, clear screen */
-#define ALT_SCREEN_ON "\033[?1049h"     /* separate screen, like vim/top    */
-#define ALT_SCREEN_OFF "\033[?1049l"
-#define CURSOR_HIDE   "\033[?25l"
-#define CURSOR_SHOW   "\033[?25h"
+#define BAR_LEN 20
 
-#define BAR_WIDTH 16
-#define LINE "─────────────────────────────────────────────────────────────"
+/* how often each sensor thread samples, in seconds */
+static int mem_interval;
+static int cpu_interval;
+static int proc_interval;
 
-static struct termios s_orig_termios;
-static int s_raw_mode = 0;
-static int s_active = 0;
+void ui_init(int mem_sec, int cpu_sec, int proc_sec)
+{
+    mem_interval = mem_sec;
+    cpu_interval = cpu_sec;
+    proc_interval = proc_sec;
+}
 
 void ui_restore(void)
 {
-    if (!s_active)
-        return;
-
-    printf(CURSOR_SHOW ALT_SCREEN_OFF);
-    fflush(stdout);
-
-    if (s_raw_mode)
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &s_orig_termios);
-
-    s_raw_mode = 0;
-    s_active = 0;
+    printf("\nbye\n");
 }
 
-void ui_init(void)
-{
-    /* Raw mode: keys arrive one at a time, without Enter and without echo.
-       ISIG is off too, so Ctrl+C arrives as a key (3) and quits cleanly. */
-    if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &s_orig_termios) == 0)
-    {
-        struct termios raw = s_orig_termios;
-        raw.c_lflag &= ~(ICANON | ECHO | ISIG);
-        raw.c_cc[VMIN] = 1;
-        raw.c_cc[VTIME] = 0;
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
-        s_raw_mode = 1;
-    }
-
-    printf(ALT_SCREEN_ON CURSOR_HIDE);
-    fflush(stdout);
-
-    s_active = 1;
-    atexit(ui_restore);
-}
-
+/* waits for input (q + Enter) or until timeout */
 int ui_wait_key(int timeout_ms)
 {
-    /* No keyboard (e.g. input redirected): just wait. */
-    if (!s_raw_mode)
+    fd_set fds;
+    struct timeval tv;
+
+    FD_ZERO(&fds);
+    FD_SET(STDIN_FILENO, &fds);
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = 0;
+
+    if (select(STDIN_FILENO + 1, &fds, NULL, NULL, &tv) > 0)
     {
-        sleep(timeout_ms / 1000);
-        return 0;
+        char buf[16];
+        if (fgets(buf, sizeof(buf), stdin) != NULL)
+            return buf[0];
     }
-
-    struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLIN };
-
-    if (poll(&pfd, 1, timeout_ms) > 0)
-    {
-        char c;
-        if (read(STDIN_FILENO, &c, 1) == 1)
-            return c;
-    }
-
     return 0;
 }
 
-static double percent(long part, long total)
+static void print_bar(long used, long total)
 {
-    return total > 0 ? 100.0 * part / total : 0.0;
-}
+    int pct = 0;
+    if (total > 0)
+        pct = (int)(used * 100 / total);
 
-static double kb_to_gb(long kb)
-{
-    return kb / (1024.0 * 1024.0);
-}
+    int n = pct * BAR_LEN / 100;
 
-static void draw_bar(double pct)
-{
-    int filled = (int)(pct * BAR_WIDTH / 100.0 + 0.5);
-
-    printf("[" CYAN);
-    for (int i = 0; i < BAR_WIDTH; i++)
-        printf(i < filled ? "█" : "░");
-    printf(RESET "] %3.0f%%", pct);
+    printf("[");
+    for (int i = 0; i < BAR_LEN; i++)
+        printf(i < n ? "#" : ".");
+    printf("] %d%%", pct);
 }
 
 void ui_draw(const SystemState *s, int refresh_interval_sec)
 {
-    char timestamp[20];
+    char time_str[32];
     time_t now = time(NULL);
-    strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", localtime(&now));
+    strftime(time_str, sizeof(time_str), "%H:%M:%S", localtime(&now));
 
-    printf(CLEAR_SCREEN);
+    printf(CLEAR);
+    printf("=== sysmond === %s\n\n", time_str);
 
-    /* Header */
-    printf(BOLD " sysmond " RESET DIM "─────────────────────────────── " RESET "%s\n", timestamp);
+    printf("Memory: %ld / %ld MB  ",
+           (s->mem_total - s->mem_avail) / 1024, s->mem_total / 1024);
+    print_bar(s->mem_total - s->mem_avail, s->mem_total);
+    printf("  (every %ds)\n", mem_interval);
 
-    /* Memory + swap */
-    printf(BOLD "  MEMORY   " RESET "Total %4.1f GB   Avail %4.1f GB   ",
-           kb_to_gb(s->mem_total), kb_to_gb(s->mem_avail));
-    draw_bar(percent(s->mem_total - s->mem_avail, s->mem_total));
-    printf("\n");
+    printf("Swap:   %ld / %ld MB  ",
+           (s->swap_total - s->swap_free) / 1024, s->swap_total / 1024);
+    print_bar(s->swap_total - s->swap_free, s->swap_total);
+    printf("\n\n");
 
-    printf("           Swap  %4.1f GB    Free  %4.1f GB   ",
-           kb_to_gb(s->swap_total), kb_to_gb(s->swap_free));
-    draw_bar(percent(s->swap_total - s->swap_free, s->swap_total));
-    printf("\n");
+    printf("CPU load: %.2f  %.2f  %.2f  (1m 5m 15m)  (every %ds)\n",
+           s->load1, s->load5, s->load15, cpu_interval);
+    printf("Processes: %d  (every %ds)\n\n", s->total_procs, proc_interval);
 
-    /* CPU + processes */
-    printf(BOLD "  CPU      " RESET "1m %.2f   5m %.2f   15m %.2f\n", s->load1, s->load5, s->load15);
-    printf(BOLD "  PROCS    " RESET "%d\n", s->total_procs);
-
-    /* Alert */
-    printf(DIM " " LINE RESET "\n");
     if (s->load1 > ALERT_THRESHOLD)
-        printf(BOLD RED "  ⚠ ALERT  load %.2f > %.2f" RESET "\n", s->load1, ALERT_THRESHOLD);
+        printf(RED "ALERT: load %.2f is above %.2f" RESET "\n", s->load1, ALERT_THRESHOLD);
     else
-        printf(GREEN "  ✓ OK     load %.2f <= %.2f" RESET "\n", s->load1, ALERT_THRESHOLD);
-    printf(DIM " " LINE RESET "\n");
+        printf(GREEN "load OK" RESET "\n");
 
-    /* Footer */
-    printf(DIM "  q: quit    refresh: %ds" RESET "\n", refresh_interval_sec);
-
+    printf("\nrefresh every %ds, type q + Enter to quit\n", refresh_interval_sec);
     fflush(stdout);
 }

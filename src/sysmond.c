@@ -132,7 +132,7 @@ int main(int argc, char *argv[])
     //to ensure system state is updated
     sleep(1);
 
-    ui_init();
+    ui_init(mem_interval_sec, cpu_interval_sec, proc_interval_sec);
 
     main_loop(UI_REFRESH_INTERVAL_SEC);
 
