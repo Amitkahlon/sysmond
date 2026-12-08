@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <time.h>
 #include "config.h"
-#include "inc/sysmon_ipc.h"
+#include "sysmon_ipc.h"
 #include <errno.h>
 #include <fcntl.h>
 
