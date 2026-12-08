@@ -19,11 +19,11 @@
 #define CPU_BIN_PATH "bin/cpu_sensor"
 #define PROC_BIN_PATH "bin/proc_sensor"
 
-static int pid_mem_sensor = -1;
-static int pid_cpu_sensor = -1;
-static int pid_proc_sensor = -1;
+static pid_t pid_mem_sensor = -1;
+static pid_t pid_cpu_sensor = -1;
+static pid_t pid_proc_sensor = -1;
 
-int mem_pipe_fd[2] = {-1, -1};
+static int mem_pipe_fd[2] = {-1, -1};
 static int cpu_fifo_fd = -1;
 static int proc_fifo_fd = -1;
 
@@ -31,7 +31,7 @@ static void shutdown_handler(int sig)
 {
     (void)sig;
 
-    int pids[] = {pid_mem_sensor, pid_cpu_sensor, pid_proc_sensor};
+    pid_t pids[] = {pid_mem_sensor, pid_cpu_sensor, pid_proc_sensor};
 
     for (int i = 0; i < 3; i++)
         if (pids[i] > 0)
@@ -41,8 +41,8 @@ static void shutdown_handler(int sig)
         if (pids[i] > 0)
             waitpid(pids[i], NULL, 0);
 
-     close(mem_pipe_fd[0]);
-     close(mem_pipe_fd[1]);
+    close(mem_pipe_fd[0]);
+    close(mem_pipe_fd[1]);
     close(cpu_fifo_fd);
     close(proc_fifo_fd);
 
@@ -155,7 +155,7 @@ MemData read_mem()
     return buf;
 }
 
-int main_loop(int wait_time)
+static void main_loop(int wait_time)
 {
     while (1)
     {
@@ -180,81 +180,81 @@ int main_loop(int wait_time)
     }
 }
 
-int main(void)
+// Create the mem pipe and the cpu/proc FIFOs. Returns 0 on success, -1 on failure.
+static int setup_ipc(void)
 {
-    int wait_time = DEFAULT_INTERVAL_TIME;
-    mkdir(OUTPUT_FOLDER, 0755);
-
-    pipe(mem_pipe_fd);
-
-    pid_mem_sensor = fork();
-    if (pid_mem_sensor == 0)
+    if (pipe(mem_pipe_fd) == -1)
     {
-        // child mem_sensor
+        perror("pipe failed");
+        return -1;
+    }
+
+    if (mkfifo(CPU_FIFO_PATH, 0666) == -1 && errno != EEXIST)
+    {
+        perror("mkfifo failed, cpu");
+        return -1;
+    }
+
+    if (mkfifo(PROC_FIFO_PATH, 0666) == -1 && errno != EEXIST)
+    {
+        perror("mkfifo failed, proc");
+        return -1;
+    }
+
+    return 0;
+}
+
+// Fork and exec a sensor binary. Returns the child pid, or -1 on failure.
+static pid_t spawn_sensor(const char *path, char *const argv[])
+{
+    pid_t pid = fork();
+    if (pid == -1)
+    {
+        perror("fork failed");
+        return -1;
+    }
+
+    if (pid == 0)
+    {
+        // child: no sensor reads from the mem pipe
         close(mem_pipe_fd[0]);
 
-        char fd_str[16];
-        snprintf(fd_str, sizeof(fd_str), "%d", mem_pipe_fd[1]);
+        execv(path, argv);
 
-        char *memargv[] = {MEM_BIN_PATH, fd_str, NULL};
-        execv(MEM_BIN_PATH, memargv);
-
-        perror("execv failed, mem_sensor");
-        exit(1);
+        fprintf(stderr, "execv failed, %s: %s\n", path, strerror(errno));
+        _exit(1);
     }
-    else
-    {
-        if (mkfifo(CPU_FIFO_PATH, 0666) == -1 && errno != EEXIST)
-        {
-            perror("mkfifo failed");
-            return 1;
-        }
 
-        // parent
-        pid_cpu_sensor = fork();
+    return pid;
+}
 
-        if (pid_cpu_sensor == 0)
-        {
-            // child cpu_sensor
+int main(void)
+{
+    mkdir(OUTPUT_FOLDER, 0755);
+    install_signal_handlers();
 
-            char *cpuargv[] = {CPU_BIN_PATH, NULL};
-            execv(CPU_BIN_PATH, cpuargv);
+    if (setup_ipc() == -1)
+        shutdown_handler(0);
 
-            perror("execv failed, cpu_sensor");
-            exit(1);
-        }
-        else
-        {
-            // parent
-            if (mkfifo(PROC_FIFO_PATH, 0666) == -1 && errno != EEXIST)
-            {
-                perror("mkfifo failed");
-                return 1;
-            }
+    char fd_str[16];
+    snprintf(fd_str, sizeof(fd_str), "%d", mem_pipe_fd[1]);
 
-            pid_proc_sensor = fork();
-            if (pid_proc_sensor == 0)
-            {
-                // child proc_sensor
-                char *cpuargv[] = {PROC_BIN_PATH, NULL};
-                execv(PROC_BIN_PATH, cpuargv);
+    char *mem_argv[] = {MEM_BIN_PATH, fd_str, NULL};
+    char *cpu_argv[] = {CPU_BIN_PATH, NULL};
+    char *proc_argv[] = {PROC_BIN_PATH, NULL};
 
-                perror("execv failed, proc_sensor");
-                exit(1);
-            }
-            else
-            {
-                // parent
-                close(mem_pipe_fd[1]);
-                mem_pipe_fd[1] = -1;
+    pid_mem_sensor = spawn_sensor(MEM_BIN_PATH, mem_argv);
 
-                install_signal_handlers();
+    // close the write end now so the other sensors don't inherit it
+    close(mem_pipe_fd[1]);
+    mem_pipe_fd[1] = -1;
 
-                // execute loop
-                main_loop(wait_time);
+    pid_cpu_sensor = spawn_sensor(CPU_BIN_PATH, cpu_argv);
+    pid_proc_sensor = spawn_sensor(PROC_BIN_PATH, proc_argv);
 
-                close(mem_pipe_fd[0]);
-            }
-        }
-    }
+    if (pid_mem_sensor < 0 || pid_cpu_sensor < 0 || pid_proc_sensor < 0)
+        shutdown_handler(0); // clean up whatever did start
+
+    main_loop(DEFAULT_INTERVAL_TIME);
+    return 0;
 }
